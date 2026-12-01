@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FreshCart — groceries in 20 minutes</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">
+      <span class="brand-mark">F</span>
+      <span class="brand-name">FreshCart</span>
+    </a>
+    <label class="search">
+      <span class="sr-only">Search groceries</span>
+      <input id="search" type="search" placeholder="Search milk, atta, mangoes…" autocomplete="off">
+    </label>
+    <button id="cart-button" class="cart-button" type="button" aria-controls="cart">
+      Cart <span id="cart-count" class="badge">0</span>
+    </button>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Bengaluru · delivered in 20 min</p>
+        <h1>Fresh groceries, honestly priced.</h1>
+        <p class="hero-copy">Free delivery on orders of ₹500 or more. Try code <code>SAVE10</code> for 10% off.</p>
+      </div>
+    </section>
+
+    <nav id="categories" class="chips" aria-label="Categories"></nav>
+    <p id="status" class="status" role="status"></p>
+    <section id="products" class="grid" aria-live="polite"></section>
+  </main>
+
+  <aside id="cart" class="drawer" aria-hidden="true" aria-label="Your cart">
+    <div class="drawer-head">
+      <h2>Your cart</h2>
+      <button id="cart-close" class="icon-button" type="button" aria-label="Close cart">✕</button>
+    </div>
+    <ul id="cart-lines" class="cart-lines"></ul>
+    <p id="cart-empty" class="muted">Your cart is empty. Add something fresh.</p>
+
+    <div id="cart-footer" class="cart-footer">
+      <div class="field-row">
+        <input id="discount" type="text" placeholder="Discount code" autocomplete="off">
+        <button id="apply-discount" type="button" class="ghost">Apply</button>
+      </div>
+      <dl id="breakdown" class="breakdown"></dl>
+      <p id="quote-error" class="error" role="alert"></p>
+      <input id="customer" type="text" placeholder="Your name" maxlength="80" autocomplete="name">
+      <button id="checkout" class="primary" type="button">Place order</button>
+    </div>
+  </aside>
+  <div id="scrim" class="scrim" hidden></div>
+
+  <dialog id="confirmation" class="confirmation">
+    <h2>Order placed 🎉</h2>
+    <p id="confirmation-text"></p>
+    <button id="confirmation-close" class="primary" type="button">Keep shopping</button>
+  </dialog>
+
+  <div id="toast" class="toast" role="alert" hidden></div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

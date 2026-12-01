@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  # Every OTLP metric from the store (and later the AI agent) lands here.
+  - job_name: otel-collector
+    honor_labels: true
+    static_configs:
+      - targets: ["otel-collector:8889"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+# Tempo's metrics-generator remote-writes service-graph and span metrics
+# (enabled by --web.enable-remote-write-receiver in docker-compose).

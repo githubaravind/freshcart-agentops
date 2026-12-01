@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+.venv/
+venv/
+.vscode/
+.idea/
+agent-workspace/
