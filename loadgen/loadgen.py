@@ -16,6 +16,7 @@ import urllib.request
 
 STORE = os.getenv("STORE_URL", "http://localhost:8000").rstrip("/")
 RPS = float(os.getenv("REQUESTS_PER_SECOND", "2"))
+MANGO_PROBABILITY = float(os.getenv("MANGO_PROBABILITY", "0.2"))  # share of carts with mangoes (triggers the demo bug)
 NAMES = ["Asha", "Ravi", "Meera", "Arjun", "Fatima", "Karthik", "Priya", "Sanjay", "Divya", "Imran"]
 SEARCHES = ["milk", "Milk", "atta", "Tomatoes", "dal", "bread", "Mangoes", "tea"]
 CODES = [None] * 6 + ["SAVE10", "SAVE10", "FLAT50", "FRESH20", "WELCOME"]
@@ -37,7 +38,7 @@ def call(method: str, path: str, body: dict | None = None) -> tuple[int, object]
 def random_cart(products: list[dict]) -> list[dict]:
     pool = [p for p in products if p["stock"] > 3]
     picks = random.sample(pool, k=min(len(pool), random.randint(1, 4)))
-    if random.random() < 0.08:  # someone wants seasonal mangoes
+    if random.random() < MANGO_PROBABILITY:  # someone wants seasonal mangoes
         mango = next((p for p in products if p["sku"] == "FRU-MNG-1" and p["stock"] > 0), None)
         if mango and mango not in picks:
             picks.append(mango)

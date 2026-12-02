@@ -41,12 +41,13 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(store_http_requests_total[1m]))"
+          "expr": "sum(rate(store_http_requests_total[2m]))"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "reqps",
+          "noValue": "0",
           "color": {
             "mode": "thresholds"
           },
@@ -82,7 +83,7 @@
     },
     {
       "type": "stat",
-      "title": "5xx error rate",
+      "title": "5xx error rate (last 2 min)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -94,12 +95,13 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum(rate(store_http_requests_total{http_response_status_code=~\"5..\"}[5m])) / clamp_min(sum(rate(store_http_requests_total[5m])), 1e-9)"
+          "expr": "100 * (sum(rate(store_http_requests_total{http_response_status_code=~\"5..\"}[2m])) or vector(0)) / clamp_min(sum(rate(store_http_requests_total[2m])), 1e-9)"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "percent",
+          "noValue": "0",
           "color": {
             "mode": "thresholds"
           },
@@ -161,6 +163,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "ms",
+          "noValue": "0",
           "color": {
             "mode": "thresholds"
           },
@@ -221,6 +224,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
+          "noValue": "0",
           "color": {
             "mode": "thresholds"
           },

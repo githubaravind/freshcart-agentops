@@ -22,7 +22,7 @@ def stat(title, expr, unit, thresholds=None, decimals=None):
     p = {
         "type": "stat", "title": title, "datasource": PROM,
         "targets": [{"refId": "A", "datasource": PROM, "expr": expr}],
-        "fieldConfig": {"defaults": {"unit": unit, "color": {"mode": "thresholds"},
+        "fieldConfig": {"defaults": {"unit": unit, "noValue": "0", "color": {"mode": "thresholds"},
                         "thresholds": {"mode": "absolute", "steps": thresholds or [{"color": "green", "value": None}]}},
                         "overrides": []},
         "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "graphMode": "area"},
@@ -51,9 +51,9 @@ def row(title, y):
 
 
 row("Store health (RED)", 0)
-add(stat("Requests / s", f"sum(rate({REQ}[1m]))", "reqps", decimals=2), 0, 1, 6, 4)
-add(stat("5xx error rate",
-         f'100 * sum(rate({REQ}{{http_response_status_code=~"5.."}}[5m])) / clamp_min(sum(rate({REQ}[5m])), 1e-9)',
+add(stat("Requests / s", f"sum(rate({REQ}[2m]))", "reqps", decimals=2), 0, 1, 6, 4)
+add(stat("5xx error rate (last 2 min)",
+         f'100 * (sum(rate({REQ}{{http_response_status_code=~"5.."}}[2m])) or vector(0)) / clamp_min(sum(rate({REQ}[2m])), 1e-9)',
          "percent", [{"color": "green", "value": None}, {"color": "orange", "value": 1}, {"color": "red", "value": 5}],
          decimals=1), 6, 1, 6, 4)
 add(stat("p95 latency", f"histogram_quantile(0.95, sum by (le) (rate({DUR}[5m])))", "ms",

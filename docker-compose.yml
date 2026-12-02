@@ -44,6 +44,7 @@ services:
     environment:
       STORE_URL: http://store:8000
       REQUESTS_PER_SECOND: ${LOADGEN_RPS:-2}
+      MANGO_PROBABILITY: ${MANGO_PROBABILITY:-0.2}
     depends_on:
       store:
         condition: service_healthy

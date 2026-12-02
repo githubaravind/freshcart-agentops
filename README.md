@@ -35,8 +35,8 @@ flowchart LR
 | Step | What gets built | Status |
 |------|-----------------|--------|
 | **1** | Grocery store (FastAPI, Postgres, web UI) with OpenTelemetry traces, metrics and logs; OTel Collector, Prometheus, Loki, Tempo and Grafana with a provisioned dashboard; load generator; tests; CI workflow | ✅ this commit |
-| **2** | Move `setup/github` to `.github`, push to GitHub, turn on Actions CI, create the `agent-fix` label and file the demo issues (texts in `docs/DEMO_BUGS.md`) | next |
-| **3** | The fixer agent: LLM router (Gemini → Groq → Claude fallback), sandboxed tools (list/read/search/edit files, run tests), agent loop, branch + PR via the GitHub API, polling for `agent-fix` issues | |
+| **2** | Push to GitHub, Actions CI, `agent-fix` label and the five demo issues | ✅ done |
+| **3** | The fixer agent: LLM router (Gemini → Groq → Claude fallback), sandboxed tools, agent loop, branch + PR via the GitHub API, polling for `agent-fix` issues | ✅ this commit |
 | **4** | LLM observability: OpenTelemetry GenAI spans for every model call and tool call, token/cost/latency/fallback metrics, and an "AI agent" Grafana dashboard | |
 | **5** | Demo runbook and polish: a scripted 10-minute walkthrough for presenting to professionals | |
 
@@ -89,6 +89,49 @@ docker compose --profile load down -v # stop and wipe database + metrics
    powershell -ExecutionPolicy Bypass -File scripts\step2-create-issues.ps1
    ```
 
+## Step 3 — the fixer agent
+
+**What it does.** `python -m agent run --issue N` clones the repo into `agent-workspace/`, checks the
+existing tests pass, then lets an LLM explore the code with a small set of tools, reproduce the bug with a
+new test, fix it, and run the suite. The *runner* (not the model) then re-runs the whole suite, checks that
+only `store/` changed, pushes a branch and opens a pull request that says `Fixes #N`, with the root cause,
+the diff summary, test result, models used, tokens and fallbacks.
+
+**Safety.** The agent has no shell, no network and no delete tool. It can read inside `store/`, write only
+`store/app` and `store/tests` (never `conftest.py`), and run pytest. Issue text is treated as untrusted data.
+If the suite fails, nothing outside `store/` is touched, or the agent changes no code, no PR is opened and
+the issue gets a comment and the `agent-failed` label.
+
+**Free-tier limits.** Free Gemini/Groq keys allow only a few requests per minute. If every provider is
+rate-limited the agent waits (up to 4 minutes per call) instead of failing; a *daily* quota, a bad key or an
+empty Claude balance is not waited for. If a configured model is retired for your key, the agent picks another
+tool-capable one automatically; `python -m agent models` lists what each of your keys can use. If no model is
+available at all the issue is left untouched on GitHub, so you can simply run it again later.
+
+**Models.** Tried in the order of `LLM_PROVIDER_ORDER` (default `gemini,groq,anthropic`); providers without a
+key are skipped. A rate limit (429) or error moves the *same conversation* to the next provider.
+
+```powershell
+cd "D:\Grocery store"
+# 1. one-time: virtual environment + dependencies + tests + setup check
+powershell -ExecutionPolicy Bypass -File scripts\step3-setup.ps1
+
+# 2. look at what the agent would do, without pushing anything
+.venv\Scripts\python -m agent run --issue 2 --dry-run
+
+# 3. the real thing: opens a pull request
+.venv\Scripts\python -m agent run --issue 2
+
+# 4. demo mode: wait for the agent-fix label, then work automatically
+.venv\Scripts\python -m agent watch
+```
+
+Each run writes `agent-workspace/runs/issue-N-<time>.json` (every model call, tool step, token count and
+fallback). Step 4 turns this into the Grafana "AI agent" dashboard.
+
+**Tests for the agent itself** (no network, no API keys): `.venv\Scripts\python -m pytest agent\tests`.
+They include a full scripted run against a local git remote.
+
 ## Run the tests
 
 ```powershell
@@ -133,6 +176,8 @@ loadgen/                     simulated shoppers
 observability/               collector, Prometheus, Loki, Tempo, Grafana provisioning + dashboards
 scripts/build_store_dashboard.py   regenerates the Grafana dashboard JSON
 scripts/step2-*.ps1          push to GitHub, create label + demo issues
+scripts/step3-setup.ps1      venv + dependencies for the agent
+agent/                       the fixer agent (llm.py router, tools.py sandbox, agent.py loop, runner.py PR flow)
 docs/DEMO_BUGS.md            presenter notes + issue texts for the demo
 setup/github/                CI workflow + issue template; move to .github/ in Step 2:
                              Move-Item setup\github .github
