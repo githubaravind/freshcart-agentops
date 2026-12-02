@@ -59,7 +59,7 @@ def discount_for(code: str | None, cart_subtotal: int) -> int:
         )
 
     if rule["type"] == "percent":
-        amount = rule["value"] * 100
+        amount = (cart_subtotal * rule["value"]) // 100
     else:
         amount = rule["value"]
 
