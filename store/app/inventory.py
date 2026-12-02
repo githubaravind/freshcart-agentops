@@ -21,7 +21,7 @@ def stock_level(stock: int, max_stock: int) -> str:
 
     max_stock is the quantity the warehouse restocks up to.
     """
-    if stock <= 0:
-        return "out_of_stock"
+    if stock <= 0 or not max_stock:
+        return "out_of_stock" if stock <= 0 else "in_stock"
     percent_left = stock * 100 / max_stock
     return "low" if percent_left < LOW_STOCK_PERCENT else "in_stock"
