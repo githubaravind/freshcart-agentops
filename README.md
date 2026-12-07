@@ -37,7 +37,7 @@ flowchart LR
 | **1** | Grocery store (FastAPI, Postgres, web UI) with OpenTelemetry traces, metrics and logs; OTel Collector, Prometheus, Loki, Tempo and Grafana with a provisioned dashboard; load generator; tests; CI workflow | ✅ this commit |
 | **2** | Push to GitHub, Actions CI, `agent-fix` label and the five demo issues | ✅ done |
 | **3** | The fixer agent: LLM router (Gemini → Groq → Claude fallback), sandboxed tools, agent loop, branch + PR via the GitHub API, polling for `agent-fix` issues | ✅ this commit |
-| **4** | LLM observability: OpenTelemetry GenAI spans for every model call and tool call, token/cost/latency/fallback metrics, and an "AI agent" Grafana dashboard | |
+| **4** | LLM observability: OpenTelemetry spans for every run, model call and tool call, token / latency / fallback / rate-limit metrics, and an "AI agent" Grafana dashboard | ✅ this commit |
 | **5** | Demo runbook and polish: a scripted 10-minute walkthrough for presenting to professionals | |
 
 ## Step 1 — run it
@@ -127,10 +127,39 @@ powershell -ExecutionPolicy Bypass -File scripts\step3-setup.ps1
 ```
 
 Each run writes `agent-workspace/runs/issue-N-<time>.json` (every model call, tool step, token count and
-fallback). Step 4 turns this into the Grafana "AI agent" dashboard.
+fallback). Step 4 sends the same information to Grafana live.
 
 **Tests for the agent itself** (no network, no API keys): `.venv\Scripts\python -m pytest agent\tests`.
 They include a full scripted run against a local git remote.
+
+## Step 4 — watching the AI itself
+
+The agent now reports on itself with OpenTelemetry, to the same collector as the store
+(`AGENT_OTEL_ENDPOINT`, default `http://localhost:4318`, set it to `off` to disable). It is plain Python with no
+extra packages: `agent/telemetry.py` speaks OTLP over HTTP + JSON. If the stack is not running the agent prints one
+note and carries on.
+
+```powershell
+cd "D:\Grocery store"
+docker compose up -d                       # picks up the new dashboard (restart grafana if it was already running)
+.venv\Scripts\python -m agent check       # shows "telemetry: collector reachable"
+.venv\Scripts\python -m agent run --issue 3
+```
+
+Open **http://localhost:3000** and choose the **FreshCart — AI agent** dashboard (also linked from the store one).
+
+| Signal | What you get | Where |
+|--------|--------------|-------|
+| Traces | One trace per run: `agent.run` → `git.clone`, `tests.baseline`, `agent.loop` → `agent.step` → `chat <model>` and `execute_tool <name>`, then `verify.independent_tests`, `git.push`, `github.pull_request`. A failed provider attempt is its own red span. | Tempo, *Agent runs* panel |
+| Metrics | `gen_ai_client_operation_duration_seconds` (every LLM call, failures carry `error_type`), `agent_llm_tokens_total`, `agent_llm_fallbacks_total`, `agent_rate_limit_wait_seconds_total`, `agent_tool_calls_total`, `agent_tool_duration_seconds`, `agent_test_runs_total`, `agent_runs_total`, `agent_run_duration_seconds` | Prometheus, dashboard |
+| Logs | Fallbacks, failures, retries and the outcome of each run, linked to their trace | Loki, *Agent logs* panel |
+
+Attribute names follow the OpenTelemetry GenAI conventions (`gen_ai.system`, `gen_ai.request.model`,
+`gen_ai.usage.input_tokens`). No prompts, issue text, file contents or keys are recorded, and any key that
+appears in an error message is replaced with `***` before sending.
+
+Each agent run is its own series (label `instance`), so the stat panels add up the final total of every run
+inside the time range you pick at the top right.
 
 ## Run the tests
 
@@ -174,10 +203,12 @@ store/                       the grocery store (the agent will only be allowed t
   tests/                     pytest suite run by CI
 loadgen/                     simulated shoppers
 observability/               collector, Prometheus, Loki, Tempo, Grafana provisioning + dashboards
-scripts/build_store_dashboard.py   regenerates the Grafana dashboard JSON
+scripts/build_store_dashboard.py   regenerates the store dashboard JSON
+scripts/build_agent_dashboard.py   regenerates the AI agent dashboard JSON
 scripts/step2-*.ps1          push to GitHub, create label + demo issues
 scripts/step3-setup.ps1      venv + dependencies for the agent
-agent/                       the fixer agent (llm.py router, tools.py sandbox, agent.py loop, runner.py PR flow)
+agent/                       the fixer agent (llm.py router, tools.py sandbox, agent.py loop, runner.py PR flow,
+                             telemetry.py OpenTelemetry for the agent itself)
 docs/DEMO_BUGS.md            presenter notes + issue texts for the demo
 setup/github/                CI workflow + issue template; move to .github/ in Step 2:
                              Move-Item setup\github .github
@@ -190,5 +221,12 @@ setup/github/                CI workflow + issue template; move to .github/ in S
   the other program or change the left-hand port in `docker-compose.yml`.
 - **Dashboard is empty**: start the load generator, wait about 30 seconds
   (metrics are exported every 10 s), and check `docker compose logs otel-collector`.
+- **AI agent dashboard is empty**: run an issue first (`python -m agent run --issue 3`); the panels count agent
+  runs. Then check `python -m agent check` says the collector is reachable, wait about 20 seconds, and look in
+  Prometheus (http://localhost:9090) for `agent_runs_total`. If Grafana was already running before Step 4, run
+  `docker compose restart grafana` so it loads the new dashboard file.
+- **Agent runs / Failed LLM attempts tables are empty for an old run**: Tempo only finds traces from roughly the
+  last 30 minutes when Grafana sends a time range. A fresh run always shows up; for older runs use the *Agent logs*
+  panel (each run logs its outcome) or open the trace from Explore → Tempo with the trace ID.
 - **Store keeps restarting**: `docker compose logs store`. Usually Postgres
   wasn't ready yet; it recovers on its own.

@@ -40,9 +40,16 @@ class Settings:
     label: str = "agent-fix"
     workspace: Path = ROOT / "agent-workspace"
     max_steps: int = 30
+    otel_endpoint: str = ""  # OTLP/HTTP collector for the agent's own telemetry; empty = off (tests, CI)
 
     def secrets(self) -> list[str]:
         return [s for s in [self.github_token, *self.keys.values()] if s]
+
+
+def _otel_endpoint() -> str:
+    """Where the agent sends its own traces/metrics/logs. Default: the collector docker-compose publishes."""
+    value = os.getenv("AGENT_OTEL_ENDPOINT", "http://localhost:4318").strip()
+    return "" if value.lower() in ("", "off", "none", "false", "0") else value
 
 
 def get_settings() -> Settings:
@@ -56,4 +63,5 @@ def get_settings() -> Settings:
         models={p: os.getenv(f"{p.upper()}_MODEL", default) for p, default in DEFAULT_MODELS.items()},
         label=os.getenv("AGENT_LABEL", "agent-fix"),
         max_steps=int(os.getenv("AGENT_MAX_STEPS", "30")),
+        otel_endpoint=_otel_endpoint(),
     )

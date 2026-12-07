@@ -15,6 +15,8 @@ import urllib.request
 import uuid
 from dataclasses import dataclass, field
 
+from . import telemetry as otel
+
 ENDPOINTS = {
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     "groq": "https://api.groq.com/openai/v1/chat/completions",
@@ -47,6 +49,13 @@ def is_daily_quota(err: LLMError) -> bool:
 
 def is_no_credit(err: LLMError) -> bool:
     return "credit balance" in err.body.lower()
+
+
+def error_type(err: LLMError) -> str:
+    """Short label for dashboards: the HTTP status ('429', '413', '403' ...) or 'network' / 'error'."""
+    if err.status:
+        return str(err.status)
+    return "network" if "network error" in str(err) else "error"
 
 
 @dataclass
@@ -178,6 +187,8 @@ class OpenAICompatProvider:
             if candidate in available and candidate != self.model:
                 print(f"  note: model '{self.model}' is not available for your {self.name} key; using '{candidate}' instead "
                       f"(set {self.name.upper()}_MODEL in .env to make this permanent)")
+                otel.log("WARN", f"{self.name}: model '{self.model}' unavailable, switched to '{candidate}'",
+                         {"gen_ai.system": self.name, "gen_ai.request.model": candidate})
                 self.model = candidate
                 return True
         return False
@@ -341,6 +352,37 @@ class LLMRouter:
                 wait = retry_delay(err) or self.DEFAULT_RATE_LIMIT_WAIT
                 self._cooldown[name] = (self._now() + wait, True)
 
+    def _attempt(self, provider, messages: list[dict], tools: list[dict], attempt: int) -> LLMResult:
+        """One call to one provider, recorded as a trace span plus GenAI metrics (success or failure)."""
+        base = {"gen_ai.system": provider.name, "gen_ai.request.model": provider.model}
+        started = time.time()
+        with otel.span(f"chat {provider.model}",
+                       {**base, "gen_ai.operation.name": "chat", "agent.llm.attempt": attempt}, otel.CLIENT) as span:
+            try:
+                result = provider.complete(messages, tools)
+            except LLMError as err:
+                kind = error_type(err)
+                span.update({"error.type": kind, "http.response.status_code": err.status})
+                span.fail(f"{provider.name}: {' '.join(str(err).split())[:200]}")
+                otel.observe("gen_ai.client.operation.duration", time.time() - started,
+                             {**base, "gen_ai.operation.name": "chat", "error.type": kind}, unit="s",
+                             description="Duration of LLM calls (failed calls carry error.type)")
+                otel.log("WARN", f"LLM call to {provider.name}/{provider.model} failed: {' '.join(str(err).split())[:300]}",
+                         {**base, "error.type": kind})
+                raise
+            attrs = {"gen_ai.system": result.provider, "gen_ai.request.model": result.model}
+            span.update({**attrs, "gen_ai.usage.input_tokens": result.input_tokens,
+                         "gen_ai.usage.output_tokens": result.output_tokens,
+                         "gen_ai.response.finish_reasons": result.finish_reason,
+                         "agent.llm.tool_calls": len(result.tool_calls)})
+            otel.observe("gen_ai.client.operation.duration", result.latency_s or (time.time() - started),
+                         {**attrs, "gen_ai.operation.name": "chat"}, unit="s",
+                         description="Duration of LLM calls (failed calls carry error.type)")
+            for kind, tokens in (("input", result.input_tokens), ("output", result.output_tokens)):
+                otel.count("agent.llm.tokens", tokens, {**attrs, "gen_ai.token.type": kind},
+                           description="Tokens sent to / received from the LLM")
+            return result
+
     def complete(self, messages: list[dict], tools: list[dict]) -> LLMResult:
         if not self.providers:
             raise LLMError("No LLM API keys configured. Add GEMINI_API_KEY (free) to .env.")
@@ -352,16 +394,21 @@ class LLMRouter:
                     continue
                 for attempt in (1, 2):
                     try:
-                        result = provider.complete(messages, tools)
+                        result = self._attempt(provider, messages, tools, attempt)
                         result.failures = failures
                         self.calls.append(result)
+                        for failed in failures:
+                            otel.count("agent.llm.fallbacks", 1,
+                                       {"failed.provider": failed["provider"], "answered.provider": result.provider,
+                                        "error.type": failed["error_type"]},
+                                       description="Times another provider had to answer after one failed")
                         return result
                     except LLMError as err:
                         if err.retryable and err.status != 429 and attempt == 1:
                             self._sleep(2)
                             continue
                         failures.append({"provider": provider.name, "model": provider.model,
-                                         "status": err.status, "error": str(err)[:600]})
+                                         "status": err.status, "error": str(err)[:600], "error_type": error_type(err)})
                         self._set_cooldown(provider.name, err)
                         break
             # every provider failed or is cooling down: wait for the soonest short rate limit, if any
@@ -370,7 +417,11 @@ class LLMRouter:
             if short and waited + min(short) <= self.MAX_WAIT_PER_CALL:
                 pause = min(short) + 1
                 self.notify(f"  all providers are rate-limited; waiting {pause:.0f}s (free-tier limit) ...")
-                self._sleep(pause)
+                with otel.span("rate_limit_wait", {"agent.wait.seconds": round(pause, 1)}):
+                    self._sleep(pause)
+                otel.count("agent.rate_limit.wait", pause, unit="s",
+                           description="Seconds spent waiting because every provider was rate-limited")
+                otel.log("INFO", f"all providers rate-limited; waited {pause:.0f}s", {"agent.wait.seconds": round(pause, 1)})
                 waited += pause
                 self.total_wait_s += pause
                 continue

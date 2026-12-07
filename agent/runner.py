@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import telemetry as otel
 from .agent import AgentResult, run_agent
 from .github import Git, GitHub, GitHubError
 from .tools import Sandbox
@@ -77,6 +78,28 @@ class Runner:
 
     # ------------------------------------------------------------------ main flow
     def run_issue(self, number: int, dry_run: bool = False) -> RunOutcome:
+        """One issue, start to finish, recorded as one trace (agent.run) plus run metrics."""
+        started = time.time()
+        with otel.span("agent.run", {"agent.issue": number, "agent.dry_run": dry_run,
+                                     "agent.providers": self.llm.describe()}, otel.SERVER) as span:
+            outcome = self._run_issue(number, dry_run, span)
+            label = "infra_failed" if outcome.infra else outcome.status
+            span.set("agent.outcome", label)
+            if outcome.pr_url:
+                span.set("agent.pr_url", outcome.pr_url)
+            if outcome.status == "failed":
+                span.fail(outcome.detail[:300])
+            otel.log("INFO" if outcome.status != "failed" else "WARN",
+                     f"issue #{number}: {label}" + (f" ({outcome.pr_url})" if outcome.pr_url else ""),
+                     {"agent.issue": number, "agent.outcome": label})
+        elapsed = time.time() - started
+        otel.count("agent.runs", 1, {"outcome": label}, description="Agent runs by outcome")
+        otel.observe("agent.run.duration", elapsed, {"outcome": label}, unit="s", bounds=otel.RUN_BOUNDS,
+                     description="Wall-clock time of a whole agent run")
+        otel.flush()  # a finished run should show up in Grafana right away
+        return outcome
+
+    def _run_issue(self, number: int, dry_run: bool, run_span) -> RunOutcome:
         started = time.time()
         stamp = time.strftime("%Y%m%d-%H%M%S")
         self.s.workspace.mkdir(parents=True, exist_ok=True)
@@ -101,7 +124,8 @@ class Runner:
             work = self.s.workspace / f"issue-{number}-{stamp}-{extra}"
         git = Git(None, self.token)
         try:
-            git.run("clone", "--quiet", "--depth", "50", self.remote_url, str(work), cwd=self.s.workspace)
+            with otel.span("git.clone"):
+                git.run("clone", "--quiet", "--depth", "50", self.remote_url, str(work), cwd=self.s.workspace)
         except GitHubError as err:
             return self._fail(number, f"Could not clone the repository: {err}", dry_run, record, record_path)
         git = Git(work, self.token)
@@ -115,15 +139,28 @@ class Runner:
         sandbox = Sandbox(work / "store", python=self.python)
 
         # 2. baseline: the suite should be green before we touch anything
-        baseline = sandbox.run_tests()
-        baseline_ok = baseline.startswith("exit code: 0")
+        with otel.span("tests.baseline") as baseline_span:
+            baseline = sandbox.run_tests()
+            baseline_ok = baseline.startswith("exit code: 0")
+            baseline_span.set("agent.tests.passed", baseline_ok)
         self.log(f"  baseline tests: {'pass' if baseline_ok else 'FAIL'}")
         if not baseline_ok:
             return self._fail(number, "The existing test suite does not pass before any change, so I cannot verify a fix.\n\n```\n" + baseline[-800:] + "\n```", dry_run, record, record_path)
 
         # 3. the agent works
         self.log(f"  models: {self.llm.describe()}")
-        result: AgentResult = run_agent(self.llm, sandbox, issue, self.s.max_steps, self.log)
+        with otel.span("agent.loop") as loop_span:
+            result: AgentResult = run_agent(self.llm, sandbox, issue, self.s.max_steps, self.log)
+            loop_span.update({"agent.status": result.status, "agent.steps": len(result.steps),
+                              "agent.llm_calls": len(result.llm_calls),
+                              "gen_ai.usage.input_tokens": result.input_tokens,
+                              "gen_ai.usage.output_tokens": result.output_tokens})
+            if result.status != "fixed":
+                loop_span.fail(result.error or result.summary or "agent did not fix the issue")
+        run_span.update({"gen_ai.usage.input_tokens": result.input_tokens,
+                         "gen_ai.usage.output_tokens": result.output_tokens,
+                         "agent.llm_calls": len(result.llm_calls),
+                         "agent.fallbacks": sum(len(c["fallbacks"]) for c in result.llm_calls)})
         record["agent"] = {"status": result.status, "root_cause": result.root_cause, "summary": result.summary,
                            "input_tokens": result.input_tokens, "output_tokens": result.output_tokens,
                            "rate_limit_wait_s": round(getattr(self.llm, "total_wait_s", 0)),
@@ -134,7 +171,9 @@ class Runner:
             return self._fail(number, f"Agent status: {result.status}. {why}", dry_run, record, record_path, infra=infra)
 
         # 4. independent verification (never trust the model's own claim)
-        final = sandbox.run_tests()
+        with otel.span("verify.independent_tests") as verify_span:
+            final = sandbox.run_tests()
+            verify_span.set("agent.tests.passed", final.startswith("exit code: 0"))
         if not final.startswith("exit code: 0"):
             return self._fail(number, "The agent said it was fixed, but the full test suite fails:\n\n```\n" + final[-800:] + "\n```", dry_run, record, record_path)
 
@@ -169,7 +208,8 @@ class Runner:
         git.run("add", "-A", "store")
         git.run("commit", "-q", "-m", f"Fix #{number}: {issue['title']}\n\n{result.summary}")
         try:
-            git.run("push", "--quiet", "-u", "origin", branch)
+            with otel.span("git.push"):
+                git.run("push", "--quiet", "-u", "origin", branch)
             providers_used = sorted({c["provider"] + "/" + c["model"] for c in result.llm_calls})
             fallbacks = sum(len(c["fallbacks"]) for c in result.llm_calls)
             body = "\n".join([
@@ -187,7 +227,8 @@ class Runner:
                 f"{fallbacks} provider fallback(s), {len(result.steps)} tool steps, {time.time() - started:.0f}s total",
                 "", "_Opened automatically by FreshCart Fixer. Please review before merging._",
             ])
-            pr = self.gh.create_pull_request(f"Fix #{number}: {issue['title']}", self._scrub(body), branch, base_branch)
+            with otel.span("github.pull_request"):
+                pr = self.gh.create_pull_request(f"Fix #{number}: {issue['title']}", self._scrub(body), branch, base_branch)
         except GitHubError as err:
             return self._fail(number, f"Could not push or open the pull request: {err}", dry_run, record, record_path)
 

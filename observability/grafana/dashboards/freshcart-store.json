@@ -607,5 +607,14 @@
   },
   "annotations": {
     "list": []
-  }
+  },
+  "links": [
+    {
+      "title": "AI agent dashboard",
+      "type": "link",
+      "icon": "dashboard",
+      "url": "/d/freshcart-agent/freshcart-ai-agent",
+      "targetBlank": false
+    }
+  ]
 }

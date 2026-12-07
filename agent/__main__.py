@@ -7,6 +7,7 @@ import shutil
 import sys
 import time
 
+from . import telemetry
 from .config import get_settings
 from .github import GitHub, GitHubError
 from .llm import LLMError, LLMRouter, list_models
@@ -46,6 +47,12 @@ def cmd_check(args, settings) -> int:
             line(False, f"GitHub: {err}")
     router = LLMRouter.from_settings(settings)
     line(bool(router.providers), f"LLM providers: {router.describe()}")
+    if settings.otel_endpoint:
+        reachable, note = telemetry.ping(settings.otel_endpoint)
+        print(("  [ok]   " if reachable else "  [note] ") + "telemetry: " + note
+              + ("" if reachable else " - start the stack with `docker compose up -d`; the agent works without it"))
+    else:
+        print("  [note] telemetry is off (AGENT_OTEL_ENDPOINT is empty)")
     if args.ping and router.providers:
         try:
             reply = router.complete([{"role": "user", "content": "Reply with the single word OK."}], [
@@ -76,11 +83,16 @@ def cmd_models(args, settings) -> int:
 def build_runner(settings) -> Runner:
     if not settings.github_token or not settings.github_repo:
         sys.exit("Set GITHUB_TOKEN and GITHUB_REPO in .env first.")
+    if settings.otel_endpoint:
+        telemetry.configure(settings.otel_endpoint, scrub=settings.secrets())
+        print(f"telemetry -> {settings.otel_endpoint} (service {telemetry.SERVICE_NAME}, "
+              f"instance {telemetry.get().instance_id})")
     return Runner(settings, GitHub(settings.github_repo, settings.github_token), LLMRouter.from_settings(settings))
 
 
 def cmd_run(args, settings) -> int:
     outcome = build_runner(settings).run_issue(args.issue, dry_run=args.dry_run)
+    telemetry.shutdown()
     print(f"\nResult: {outcome.status}" + (f"  {outcome.pr_url}" if outcome.pr_url else ""))
     if outcome.record_path:
         print(f"Run record: {outcome.record_path}")
@@ -106,6 +118,7 @@ def cmd_watch(args, settings) -> int:
             time.sleep(pause)
     except KeyboardInterrupt:
         print("\nStopped.")
+        telemetry.shutdown()
         return 0
 
 

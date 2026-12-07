@@ -92,6 +92,8 @@ dashboard = {
     "timezone": "browser", "schemaVersion": 39, "version": 1, "editable": True,
     "refresh": "10s", "time": {"from": "now-30m", "to": "now"},
     "panels": panels, "templating": {"list": []}, "annotations": {"list": []},
+    "links": [{"title": "AI agent dashboard", "type": "link", "icon": "dashboard",
+               "url": "/d/freshcart-agent/freshcart-ai-agent", "targetBlank": False}],
 }
 
 out = Path(__file__).resolve().parents[1] / "observability/grafana/dashboards/freshcart-store.json"

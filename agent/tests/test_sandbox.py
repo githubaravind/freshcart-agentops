@@ -44,10 +44,10 @@ def test_replace_requires_exactly_one_match(sb):
 def test_replace_edits_and_preserves_crlf(sb):
     path = sb.root / "app" / "pricing.py"
     path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
-    out = sb.call("replace_in_file", {"path": "app/pricing.py", "old_text": 'rule["value"] * 100', "new_text": 'rule["value"] * 1000'})
+    out = sb.call("replace_in_file", {"path": "app/pricing.py", "old_text": "GST_RATE_PERCENT = 5", "new_text": "GST_RATE_PERCENT = 6"})
     assert out.startswith("edited")
     raw = path.read_bytes()
-    assert b'rule["value"] * 1000' in raw and b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+    assert b"GST_RATE_PERCENT = 6" in raw and b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
 
 
 def test_search_and_list(sb):
