@@ -69,7 +69,7 @@ def discount_for(code: str | None, cart_subtotal: int) -> int:
 
 
 def delivery_fee(amount_after_discount: int) -> int:
-    if amount_after_discount > FREE_DELIVERY_THRESHOLD_PAISE:
+    if amount_after_discount >= FREE_DELIVERY_THRESHOLD_PAISE:
         return 0
     return DELIVERY_FEE_PAISE
 
