@@ -68,6 +68,31 @@ class GitHub:
         except GitHubError:
             pass  # already gone
 
+    # ---- used by `python -m agent demo-reset` to put the demo back to its starting state
+    def list_pulls(self, state: str = "all") -> list[dict]:
+        return self._request("GET", f"/repos/{self.repo}/pulls?state={state}&per_page=100") or []
+
+    def close_pull(self, number: int) -> None:
+        self._request("PATCH", f"/repos/{self.repo}/pulls/{number}", {"state": "closed"})
+
+    def delete_branch(self, branch: str) -> None:
+        try:
+            self._request("DELETE", f"/repos/{self.repo}/git/refs/heads/{branch}")
+        except GitHubError:
+            pass  # already deleted
+
+    def reopen_issue(self, number: int) -> None:
+        self._request("PATCH", f"/repos/{self.repo}/issues/{number}", {"state": "open"})
+
+    def set_labels(self, number: int, labels: list[str]) -> None:
+        self._request("PUT", f"/repos/{self.repo}/issues/{number}/labels", {"labels": labels})
+
+    def list_comments(self, number: int) -> list[dict]:
+        return self._request("GET", f"/repos/{self.repo}/issues/{number}/comments?per_page=100") or []
+
+    def delete_comment(self, comment_id: int) -> None:
+        self._request("DELETE", f"/repos/{self.repo}/issues/comments/{comment_id}")
+
     def create_pull_request(self, title: str, body: str, head: str, base: str) -> dict:
         return self._request("POST", f"/repos/{self.repo}/pulls",
                              {"title": title, "body": body, "head": head, "base": base})

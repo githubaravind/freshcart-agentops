@@ -38,7 +38,7 @@ flowchart LR
 | **2** | Push to GitHub, Actions CI, `agent-fix` label and the five demo issues | ✅ done |
 | **3** | The fixer agent: LLM router (Gemini → Groq → Claude fallback), sandboxed tools, agent loop, branch + PR via the GitHub API, polling for `agent-fix` issues | ✅ this commit |
 | **4** | LLM observability: OpenTelemetry spans for every run, model call and tool call, token / latency / fallback / rate-limit metrics, and an "AI agent" Grafana dashboard | ✅ this commit |
-| **5** | Demo runbook and polish: a scripted 10-minute walkthrough for presenting to professionals | |
+| **5** | Demo runbook and polish: a scripted 10-minute walkthrough for presenting to professionals, and a one-command reset so the demo can be repeated | ✅ this commit |
 
 ## Step 1 — run it
 
@@ -161,6 +161,21 @@ appears in an error message is replaced with `***` before sending.
 Each agent run is its own series (label `instance`), so the stat panels add up the final total of every run
 inside the time range you pick at the top right.
 
+## Step 5: presenting it
+
+`docs/DEMO_RUNBOOK.md` is the script: a pre-flight checklist, a timed 10-minute walkthrough (what to click, what to
+say), backup plans for when a free-tier API is slow, and answers to the questions audiences ask.
+
+To run the demo again for another audience:
+
+```powershell
+.venv\Scripts\python -m agent demo-reset --yes
+```
+
+It puts the five planted bugs back in `store/` (as a new commit on `main`), reopens issues 1-5, closes the agent's
+pull requests and branches, and rebuilds the store. It refuses to run with uncommitted changes. See
+`python -m agent demo-reset --help` for `--wipe-workspace`, `--no-docker` and `--issues`.
+
 ## Run the tests
 
 ```powershell
@@ -208,8 +223,9 @@ scripts/build_agent_dashboard.py   regenerates the AI agent dashboard JSON
 scripts/step2-*.ps1          push to GitHub, create label + demo issues
 scripts/step3-setup.ps1      venv + dependencies for the agent
 agent/                       the fixer agent (llm.py router, tools.py sandbox, agent.py loop, runner.py PR flow,
-                             telemetry.py OpenTelemetry for the agent itself)
+                             telemetry.py OpenTelemetry for the agent itself, demo.py demo reset)
 docs/DEMO_BUGS.md            presenter notes + issue texts for the demo
+docs/DEMO_RUNBOOK.md         the timed 10-minute demo script
 setup/github/                CI workflow + issue template; move to .github/ in Step 2:
                              Move-Item setup\github .github
 .env.example                 keys for Steps 2–3 (copy to .env)
